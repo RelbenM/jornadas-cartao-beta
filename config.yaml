@@ -1,0 +1,9 @@
+# Valores de negócio provisórios (beta). Ajuste com as áreas donas dos modelos.
+corte_prop_cartao: 0.5
+corte_pd: 0.15
+produtos_upgrade: [CARTAO_UPGRADE]
+dias_supressao: 30
+defasagem_max_dias: 3
+controle_ativo: false
+controle_pct: 0.10
+semente: 42

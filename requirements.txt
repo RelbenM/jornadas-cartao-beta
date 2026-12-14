@@ -1,0 +1,6 @@
+pandas
+numpy
+pyyaml
+streamlit>=1.36
+altair
+pytest

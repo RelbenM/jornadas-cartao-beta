@@ -1,6 +1,7 @@
 pandas
 numpy
 pyyaml
+pyodbc
 streamlit>=1.36
 altair
 pytest

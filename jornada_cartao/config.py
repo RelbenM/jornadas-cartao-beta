@@ -26,7 +26,7 @@ class Config:
     col_produto: str = "des_produto_normalizado"
     familia_cartao: str = "CARTAO"
     col_prop_cartao: str | None = "prob_cartao"
-    corte_prop_cartao: float = 0.5
+    corte_prop_cartao: float = 0.5   # score de propensão (decimal, 0-1): só atua em quem tem score > corte
     produtos_upgrade: tuple = ("CARTAO_UPGRADE",)
     produtos_oferta: tuple | None = None
     col_data_propensao: str = "data_fotografia"
@@ -44,6 +44,7 @@ class Config:
     # fonte Denodo (--fonte denodo): a base não traz status/bloqueio/tipo do plástico;
     # cartão ativo = presente no mês mais recente do histórico (acrescente "funcionalidade" se quiser filtrar)
     filtros_ativo_denodo: dict = field(default_factory=lambda: {"status_cartao": "ATIVO"})
+    col_score_propensao_denodo: str = "vlr_score_normalizado"  # coluna de score de propensão (decimal)
     corte_churn_assoc: float = 0.5       # score_prob_churn >= corte => associado em churn
     corte_pre_churn_cartao: float = 0.5  # num_proba_churn >= corte => pré-churn de cartão (informativo)
 

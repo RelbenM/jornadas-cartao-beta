@@ -8,7 +8,14 @@ do seu arquivo, corrija as listas abaixo ou cole suas strings de consulta no lug
 O restante do pipeline não depende da grafia exata dos aliases: jornada_cartao/fonte_denodo.py
 compara os nomes de coluna sem underscores e em minúsculas.
 
+Conexão: DSN "DenodoODBC" (ODBC configurado no Windows). Para outro DSN, defina DENODO_DSN;
+para uma string de conexão completa, DENODO_CONN (a senha fica na variável, nunca no código).
+
+Nomes: tenta primeiro os nomes com underscore; se o Denodo recusar, repete a consulta com os nomes
+sem underscore (como aparecem na foto: "anomes", "churncartoeshistorico").
+
 Uso:
+    python sql.py --testar                                 # testa conexão e as 4 consultas (3 linhas cada)
     python sql.py                                          # extrai as 4 bases e grava CSV em output/
     python -m jornada_cartao.run --fonte denodo            # roda o pipeline sobre output/
     python -m jornada_cartao.run --fonte denodo --consultar-denodo   # consulta e roda de uma vez
@@ -16,19 +23,26 @@ Uso:
 """
 from __future__ import annotations
 
+import os
+import sys
+import warnings
 from pathlib import Path
 
 import pandas as pd
 
-DSN = "DenodoODBC"
+DSN = os.environ.get("DENODO_DSN", "DenodoODBC")
 
 # Janela da base histórica de churn de cartões (anomes AAAAMM)
 ANOMES_INICIAL = 202511
 ANOMES_FINAL = 202612
 
 
-def _select(tabela: str, colunas: list[str], where: str | None = None) -> str:
-    """Monta 'SELECT tabela.coluna AS coluna, ... FROM tabela [WHERE ...]'."""
+def _select(tabela: str, colunas: list[str], where: str | None = None, compacto: bool = False) -> str:
+    """Monta 'SELECT tabela.coluna AS coluna, ... FROM tabela [WHERE ...]'.
+    compacto=True tira os underscores de tabela, colunas e WHERE (nomes como na foto)."""
+    if compacto:
+        sem = lambda x: x.replace("_", "")
+        tabela, colunas, where = sem(tabela), [sem(c) for c in colunas], where and sem(where)
     campos = ",\n    ".join(f"{tabela}.{c} AS {c}" for c in colunas)
     sql = f"SELECT\n    {campos}\nFROM {tabela}"
     if where:
@@ -98,6 +112,16 @@ CONSULTAS = {
     "df_propensao_inad_cartoes": propensao_inadimp_cart,       # 4º propensão à inadimplência no cartão
 }
 
+# Mesmas consultas com os nomes sem underscore (tentativa automática se as de cima falharem)
+_ARGS = {
+    "df_propensao_cartao": (TABELA_SCORE_PROPENSAO, COLUNAS_SCORE_PROPENSAO, "des_tipo_familia_normalizado = 'CARTAO'"),
+    "df_churn_assoc": (TABELA_CHURN_ASSOCIADO, COLUNAS_CHURN_ASSOCIADO, None),
+    "df_churn_cartoes_historico": (TABELA_CHURN_CARTOES, COLUNAS_CHURN_CARTOES,
+                                   f"(filtro_ano_mes_inicial = {ANOMES_INICIAL} AND filtro_ano_mes_final = {ANOMES_FINAL})"),
+    "df_propensao_inad_cartoes": (TABELA_PROPENSAO_INAD, COLUNAS_PROPENSAO_INAD, None),
+}
+CONSULTAS_COMPACTAS = {n: _select(*a, compacto=True) for n, a in _ARGS.items()}
+
 # Colunas de cada DataFrame (usadas pelo gerador de dados fictícios no mesmo formato)
 COLUNAS = {
     "df_propensao_cartao": COLUNAS_SCORE_PROPENSAO,
@@ -108,9 +132,61 @@ COLUNAS = {
 
 
 def conectar():
-    """Conexão ODBC com o Denodo (usa o DSN configurado na máquina; sem senha no código)."""
-    import pyodbc
-    return pyodbc.connect(f"DSN={DSN}")
+    """Conexão ODBC com o Denodo: DENODO_CONN (string completa) ou DSN (padrão DenodoODBC)."""
+    try:
+        import pyodbc
+    except ImportError:
+        raise SystemExit("Falta o pyodbc: pip install pyodbc") from None
+    conn_str = os.environ.get("DENODO_CONN") or f"DSN={DSN}"
+    try:
+        return pyodbc.connect(conn_str, autocommit=True)
+    except pyodbc.Error as e:
+        raise SystemExit(f"Não conectou ao Denodo ({'DENODO_CONN' if os.environ.get('DENODO_CONN') else 'DSN=' + DSN}): {e}\n"
+                         "Confira o DSN em 'Fontes de dados ODBC (64 bits)' e se você está na rede/VPN.") from None
+
+
+def _ler(nome: str, conn) -> pd.DataFrame:
+    """Executa a consulta; se falhar, tenta a versão com nomes sem underscore."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)  # pandas avisa que pyodbc não é SQLAlchemy
+        try:
+            return pd.read_sql(CONSULTAS[nome], conn)
+        except Exception as e1:
+            try:
+                df = pd.read_sql(CONSULTAS_COMPACTAS[nome], conn)
+                print(f"  {nome}: nomes com underscore falharam; usando nomes sem underscore")
+                return df
+            except Exception as e2:
+                raise RuntimeError(f"[{nome}] as duas versões da consulta falharam.\n"
+                                   f"  com underscore: {e1}\n  sem underscore: {e2}") from None
+
+
+def testar(conn=None, linhas: int = 3) -> bool:
+    """Testa conexão e cada consulta buscando poucas linhas. Mostra as colunas recebidas."""
+    fechar = conn is None
+    conn = conn or conectar()
+    ok = True
+    try:
+        for nome in CONSULTAS:
+            for rotulo, q in (("com underscore", CONSULTAS[nome]), ("sem underscore", CONSULTAS_COMPACTAS[nome])):
+                cur = conn.cursor()
+                try:
+                    cur.execute(q)
+                    amostra = cur.fetchmany(linhas)
+                    cols = [d[0] for d in cur.description]
+                    print(f"OK   {nome} ({rotulo}): {len(cols)} colunas, {len(amostra)} linhas de amostra")
+                    break
+                except Exception as e:
+                    erro = e
+                finally:
+                    cur.close()
+            else:
+                ok = False
+                print(f"ERRO {nome}: {erro}")
+    finally:
+        if fechar:
+            conn.close()
+    return ok
 
 
 def extrair(pasta: str | Path = "output", conn=None, salvar: bool = True) -> dict[str, pd.DataFrame]:
@@ -123,8 +199,8 @@ def extrair(pasta: str | Path = "output", conn=None, salvar: bool = True) -> dic
         destino.mkdir(parents=True, exist_ok=True)
     brutos: dict[str, pd.DataFrame] = {}
     try:
-        for nome, consulta in CONSULTAS.items():
-            df = pd.read_sql(consulta, conn)
+        for nome in CONSULTAS:
+            df = _ler(nome, conn)
             print(f"{nome}: {len(df):,} linhas".replace(",", "."))
             brutos[nome] = df
             if salvar:
@@ -136,4 +212,6 @@ def extrair(pasta: str | Path = "output", conn=None, salvar: bool = True) -> dic
 
 
 if __name__ == "__main__":
+    if "--testar" in sys.argv:
+        sys.exit(0 if testar() else 1)
     extrair()

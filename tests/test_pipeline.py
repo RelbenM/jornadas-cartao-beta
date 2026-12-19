@@ -142,3 +142,36 @@ def test_denodo_aceita_colunas_sem_underscore_e_score_0_100():
     a = fonte_denodo.padronizar(df, fonte_denodo.COLS_CHURN_ASSOC, "t")
     assert list(a.columns) == fonte_denodo.COLS_CHURN_ASSOC
     assert fonte_denodo._prob(a["score_prob_churn"], "t").iloc[0] == pytest.approx(.875)
+
+
+def test_score_de_propensao_so_atua_acima_de_050():
+    cartoes = [cart("1", "a1"), cart("2", "a2")]
+    props = [pr("1", "CARTAO_UPGRADE", .3), pr("1", "CARTAO_CREDITO", .7),   # upgrade com score baixo
+             pr("2", "CARTAO_UPGRADE", .51), pr("3", "CARTAO_CREDITO", .5)]  # 3: exatamente 0,50 não atua
+    df = rodar(cartoes, props, ["1", "2", "3"], [("a1", "0", "0"), ("a2", "0", "0")], [("3", .01)])
+    assert df.loc["1", "acao"] == "MAJORACAO_LIMITE" and df.loc["1", "qtd_produtos_acima_corte"] == 1
+    assert df.loc["2", "acao"] == "UPGRADE_CARTAO"
+    assert not df.loc["3", "tem_propensao"] and df.loc["3", "jornada"] == "SEM_ACAO"
+
+
+def test_caminho_sql_ponta_a_ponta_com_banco_simulado():
+    """Simula o Denodo com SQLite (tabelas com nomes SEM underscore): sql.extrair deve cair na
+    versão compacta das consultas e o pipeline deve rodar sobre o resultado."""
+    import sqlite3
+    import sql
+    from gerar_dados_ficticios import gerar, gerar_denodo
+    from jornada_cartao import fonte_denodo
+    hoje = pd.Timestamp("2026-12-12")
+    brutos = gerar_denodo(gerar(2000, hoje=hoje), hoje=hoje)
+    conn = sqlite3.connect(":memory:")
+    for nome, (tabela, _, _) in sql._ARGS.items():
+        d = brutos[nome].rename(columns=lambda c: c.replace("_", ""))
+        if nome == "df_churn_cartoes_historico":
+            d = d.assign(filtroanomesinicial=sql.ANOMES_INICIAL, filtroanomesfinal=sql.ANOMES_FINAL)
+        d.to_sql(tabela.replace("_", ""), conn, index=False)
+    extraidos = sql.extrair(conn=conn, salvar=False)
+    assert {n: len(d) for n, d in extraidos.items()} == {n: len(d) for n, d in brutos.items()}
+    entradas, cfg = fonte_denodo.converter(extraidos, Config())
+    r = executar(*(entradas[n] for n in ["cartoes", "propensao", "churn_associado", "churn_cartao",
+                                         "inadimplencia"]), cfg, data_exec=hoje)
+    assert r["funil"]["total"] > 0 and r["funil"]["por_jornada"]["REATIVACAO"] > 0

@@ -9,21 +9,24 @@ from .config import Config
 
 def preparar_propensao(prop: pd.DataFrame, cfg: Config) -> pd.DataFrame:
     """Base associado x produto -> uma linha por associado, só família cartão.
-    tem_propensao: algum produto de cartão com prob >= corte (e dentro de produtos_oferta, se definido).
-    indica_upgrade: o associado tem produto de upgrade entre os propensos."""
+    tem_propensao: algum produto de cartão com score > corte (recomendação da área: atuar acima de 0,50),
+    e dentro de produtos_oferta, se definido.
+    indica_upgrade: produto de upgrade com score > corte (upgrade com score baixo não vira ação).
+    qtd_produtos_acima_corte: quantos produtos de cartão passaram do corte."""
     k, fam, prod = cfg.chave, cfg.col_familia, cfg.col_produto
     p = prop[prop[fam].astype(str).str.upper().str.strip() == cfg.familia_cartao].copy()
     p[prod] = p[prod].astype(str).str.upper().str.strip()
     tem_prob = bool(cfg.col_prop_cartao) and cfg.col_prop_cartao in p.columns
     p["_prob"] = p[cfg.col_prop_cartao].astype(float) if tem_prob else np.nan
-    forte = (p["_prob"] >= cfg.corte_prop_cartao) if tem_prob else pd.Series(True, index=p.index)
+    forte = (p["_prob"] > cfg.corte_prop_cartao) if tem_prob else pd.Series(True, index=p.index)
     if cfg.produtos_oferta:
         forte &= p[prod].isin(cfg.produtos_oferta)
     p["_forte"] = forte
-    p["_up"] = p[prod].isin(cfg.produtos_upgrade)
+    p["_up"] = p[prod].isin(cfg.produtos_upgrade) & forte
     p = p.sort_values("_prob", ascending=False, na_position="last")
     g = p.groupby(k).agg(prob_cartao=("_prob", "max"), tem_propensao=("_forte", "any"),
-                         indica_upgrade=("_up", "any"), produto_propenso=(prod, "first")).reset_index()
+                         indica_upgrade=("_up", "any"), produto_propenso=(prod, "first"),
+                         qtd_produtos_acima_corte=("_forte", "sum")).reset_index()
     g["presente_propensao"] = True
     return g
 

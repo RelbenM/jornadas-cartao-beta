@@ -3,7 +3,8 @@
   df_churn_cartoes_historico -> cartoes  (último mês de cada cartão; ativo = presente no mês mais recente)
                              -> churn_cartao (flg_churn_binario; pré-churn = num_proba_churn >= corte)
   df_churn_assoc             -> churn_associado (score_prob_churn >= corte_churn_assoc)
-  df_propensao_cartao        -> propensao (vlr_score_normalizado como prob_cartao)
+  df_propensao_cartao        -> propensao (score decimal de cfg.col_score_propensao_denodo como prob_cartao;
+                                o corte corte_prop_cartao = 0,50 é aplicado em rules.py)
   df_propensao_inad_cartoes  -> inadimplencia (num_score_inadimplencia como prob_inadimplencia)
 
 Os nomes de coluna são comparados sem underscores e em minúsculas ("anomes" == "ano_mes").
@@ -29,8 +30,7 @@ ARQUIVOS = ("df_propensao_cartao", "df_churn_assoc", "df_churn_cartoes_historico
 COLS_HIST = ["ano_mes", "num_cartao", "cpf_cnpj", "num_proba_churn", "flg_churn_binario",
              "vlr_limite_total", "tpo_funcionalidade"]
 COLS_CHURN_ASSOC = ["cpf_cnpj", "score_prob_churn", "data_atualizacao"]
-COLS_PROP = ["cpf_cnpj", "des_tipo_familia_normalizado", "des_produto_normalizado",
-             "vlr_score_normalizado", "data_execucao"]
+COLS_PROP = ["cpf_cnpj", "des_tipo_familia_normalizado", "des_produto_normalizado", "data_execucao"]
 COLS_INAD = ["cpf_cnpj", "num_score_inadimplencia"]
 
 
@@ -114,11 +114,12 @@ def converter(brutos: dict[str, pd.DataFrame], cfg: Config) -> tuple[dict[str, p
                                 cfg.col_data_churn: pd.to_datetime(a["data_atualizacao"], errors="coerce")})
 
     # ── propensão ao cartão (associado x produto)
-    p = padronizar(brutos["df_propensao_cartao"], COLS_PROP, "df_propensao_cartao")
+    score = cfg.col_score_propensao_denodo
+    p = padronizar(brutos["df_propensao_cartao"], COLS_PROP + [score], "df_propensao_cartao")
     propensao = pd.DataFrame({
         k: p["cpf_cnpj"], cfg.col_familia: p["des_tipo_familia_normalizado"],
         cfg.col_produto: p["des_produto_normalizado"],
-        (cfg.col_prop_cartao or "prob_cartao"): _prob(p["vlr_score_normalizado"], "vlr_score_normalizado"),
+        (cfg.col_prop_cartao or "prob_cartao"): _prob(p[score], score),
         cfg.col_data_propensao: pd.to_datetime(p["data_execucao"], errors="coerce")})
 
     # ── propensão à inadimplência (fica o maior score por associado)

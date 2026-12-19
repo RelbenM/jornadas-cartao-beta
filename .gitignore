@@ -1,3 +1,4 @@
 # Extração do Denodo (sql.py): contém CPF/CNPJ reais. Nunca versionar.
 output/
+saida_real/
 __pycache__/

@@ -8,13 +8,35 @@ Pipeline em Python que cruza cartões, propensões (CAS), churn do associado, ch
 
 ```
 pip install -r requirements.txt
-python gerar_dados_ficticios.py            # cria data/ficticio/*.csv
+python gerar_dados_ficticios.py            # cria data/ficticio/*.csv e data/ficticio_denodo/*.csv
 python -m jornada_cartao.run               # cria saida/ (DataFrame, lista, relatório, amostras)
-python -m pytest                           # 15 testes
+python -m jornada_cartao.run --fonte denodo --entrada data/ficticio_denodo   # mesmo pipeline, formato Denodo
+python -m pytest                           # 17 testes
 streamlit run painel/painel_jornadas.py    # painel (fonte: "Saída do pipeline (beta)")
 ```
 
 Com dados reais, aponte `--entrada` para a pasta com os CSVs (mesmos nomes e colunas) e ajuste `config.yaml` / `jornada_cartao/config.py`.
+
+### Fonte Denodo (`sql.py`)
+
+`sql.py` consulta o Denodo pelo DSN `DenodoODBC` (precisa de `pyodbc` e do DSN configurado na máquina; nenhuma senha no código) e grava 4 DataFrames em `output/` (ignorada pelo git: contém CPF/CNPJ reais).
+
+```
+python sql.py                                              # extrai para output/
+python -m jornada_cartao.run --fonte denodo                # roda o pipeline sobre output/
+python -m jornada_cartao.run --fonte denodo --consultar-denodo   # consulta e roda de uma vez
+```
+
+`data/ficticio_denodo/` tem as mesmas 4 tabelas, com as mesmas colunas das consultas, geradas a partir dos mesmos dados fictícios: as duas fontes dão o mesmo funil. `jornada_cartao/fonte_denodo.py` faz a conversão:
+
+| DataFrame (sql.py) | Vira | Regra |
+|---|---|---|
+| `df_churn_cartoes_historico` | `cartoes`, `churn_cartao` | último mês de cada cartão; ativo = presente no mês mais recente; churn = `flg_churn_binario`; pré-churn = `num_proba_churn` >= `corte_pre_churn_cartao` |
+| `df_churn_assoc` | `churn_associado` | churn = `score_prob_churn` >= `corte_churn_assoc` (maior score por CPF) |
+| `df_propensao_cartao` | `propensao` | `vlr_score_normalizado` como prob. de cartão |
+| `df_propensao_inad_cartoes` | `inadimplencia` | `num_score_inadimplencia` como prob. de inadimplência (maior por CPF) |
+
+Nomes de coluna são comparados sem underscores e sem maiúsculas; scores em 0-100 ou 0-1000 viram 0-1. A base Denodo não traz inadimplência atual por cartão, então o bloqueio `INADIMPLENTE_ATUAL` fica desligado nessa fonte.
 
 ## Entradas
 
@@ -63,6 +85,7 @@ Com dados reais, aponte `--entrada` para a pasta com os CSVs (mesmos nomes e col
 | Módulo | Papel |
 |---|---|
 | `ingest.py` | leitura, normalização de CPF/CNPJ, validação |
+| `fonte_denodo.py` | converte os 4 DataFrames de `sql.py` nas 5 entradas |
 | `state.py` | cartão ativo e churn de cartão por CPF |
 | `rules.py` | propensão por associado e classificação |
 | `enrich.py` | ação da reativação e filtro de risco |

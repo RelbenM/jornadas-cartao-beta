@@ -66,18 +66,33 @@ def executar(cartoes, propensao, churn_assoc, churn_cartao, inad, cfg: Config,
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Pipeline de jornadas de cartão (beta)")
-    ap.add_argument("--entrada", default="data/ficticio")
+    ap.add_argument("--fonte", choices=["csv", "denodo"], default="csv",
+                    help="csv: 5 CSVs no formato do pipeline; denodo: 4 DataFrames de sql.py")
+    ap.add_argument("--entrada", default=None,
+                    help="padrão: data/ficticio (csv) ou output (denodo)")
+    ap.add_argument("--consultar-denodo", action="store_true",
+                    help="com --fonte denodo: executa as consultas de sql.py e grava em --entrada")
     ap.add_argument("--saida", default="saida")
     ap.add_argument("--config", default="config.yaml")
     ap.add_argument("--historico-envios", default=None)
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     cfg = carregar_config(a.config)
-    e = Path(a.entrada)
-    ler = lambda n: ingest.carregar_csv(e / f"{n}.csv")
+    e = Path(a.entrada or ("output" if a.fonte == "denodo" else "data/ficticio"))
+    if a.fonte == "denodo":
+        from . import fonte_denodo
+        if a.consultar_denodo:
+            import sql  # sql.py na raiz do projeto
+            brutos = sql.extrair(e)
+        else:
+            brutos = fonte_denodo.ler_pasta(e)
+        entradas, cfg = fonte_denodo.converter(brutos, cfg)
+    else:
+        entradas = {n: ingest.carregar_csv(e / f"{n}.csv")
+                    for n in ["cartoes", "propensao", "churn_associado", "churn_cartao", "inadimplencia"]}
     hist = pd.read_csv(a.historico_envios, sep=None, engine="python", dtype=str) if a.historico_envios and Path(a.historico_envios).exists() else None
-    r = executar(ler("cartoes"), ler("propensao"), ler("churn_associado"), ler("churn_cartao"),
-                 ler("inadimplencia"), cfg, hist)
+    r = executar(entradas["cartoes"], entradas["propensao"], entradas["churn_associado"],
+                 entradas["churn_cartao"], entradas["inadimplencia"], cfg, hist)
     arqs = output.exportar(r["df"], a.saida)
     (Path(a.saida) / "relatorio.md").write_text(r["relatorio"], encoding="utf-8")
     r["amostras"].to_csv(Path(a.saida) / "amostras_conferencia.csv", index=False, sep=";", encoding="utf-8-sig")

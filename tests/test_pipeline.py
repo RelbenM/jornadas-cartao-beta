@@ -116,3 +116,29 @@ def test_controle_reprodutivel():
     cfg = Config(); cfg.controle_ativo = True
     d = pd.DataFrame({"enviar_comercial": [True] * 200})
     assert aplicar_controle(d.copy(), cfg)["grupo"].equals(aplicar_controle(d.copy(), cfg)["grupo"])
+
+
+# ───────────────────────── fonte Denodo (sql.py) com dados fictícios no mesmo formato
+def test_denodo_ficticio_reproduz_funil_da_fonte_csv():
+    from gerar_dados_ficticios import gerar, gerar_denodo
+    from jornada_cartao import fonte_denodo
+    from sql import COLUNAS
+    hoje = pd.Timestamp("2026-12-12")
+    t = gerar(3000, hoje=hoje)
+    brutos = gerar_denodo(t, hoje=hoje)
+    assert {n: list(d.columns) for n, d in brutos.items()} == COLUNAS  # mesmas colunas das consultas
+    texto = lambda d: d.astype(str)
+    entradas, cfg = fonte_denodo.converter({n: texto(d) for n, d in brutos.items()}, Config())
+    r_den = executar(*(entradas[n] for n in ["cartoes", "propensao", "churn_associado", "churn_cartao",
+                                             "inadimplencia"]), cfg, data_exec=hoje)
+    r_csv = executar(*(texto(t[n]) for n in ["cartoes", "propensao", "churn_associado", "churn_cartao",
+                                             "inadimplencia"]), Config(), data_exec=hoje)
+    assert r_den["funil"]["por_jornada"] == r_csv["funil"]["por_jornada"]
+
+
+def test_denodo_aceita_colunas_sem_underscore_e_score_0_100():
+    from jornada_cartao import fonte_denodo
+    df = pd.DataFrame({"CPFCNPJ": ["1"], "scoreprobchurn": ["87,5"], "dataatualizacao": ["2026-12-10"]})
+    a = fonte_denodo.padronizar(df, fonte_denodo.COLS_CHURN_ASSOC, "t")
+    assert list(a.columns) == fonte_denodo.COLS_CHURN_ASSOC
+    assert fonte_denodo._prob(a["score_prob_churn"], "t").iloc[0] == pytest.approx(.875)

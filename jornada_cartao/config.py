@@ -41,6 +41,12 @@ class Config:
     col_pd: str = "prob_inadimplencia"
     corte_pd: float = 0.15
 
+    # fonte Denodo (--fonte denodo): a base não traz status/bloqueio/tipo do plástico;
+    # cartão ativo = presente no mês mais recente do histórico (acrescente "funcionalidade" se quiser filtrar)
+    filtros_ativo_denodo: dict = field(default_factory=lambda: {"status_cartao": "ATIVO"})
+    corte_churn_assoc: float = 0.5       # score_prob_churn >= corte => associado em churn
+    corte_pre_churn_cartao: float = 0.5  # num_proba_churn >= corte => pré-churn de cartão (informativo)
+
     # operação
     dias_supressao: int = 30
     defasagem_max_dias: int = 3
